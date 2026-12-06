@@ -241,14 +241,15 @@ def main() -> None:
                     base = args.base
                 )
             )
-            assets_collector = AssetsCollector(
-                codename = args.codename,
-                base = args.base,
-                chroot = args.chroot,
-                clean_assets = args.clean_assets,
-                rom_only = args.rom_only,
-                ksu = args.ksu,
-            )
+            if args.command != EnumCommand.KERNEL:  # the kernel sub-parser has no assets options
+                assets_collector = AssetsCollector(
+                    codename = args.codename,
+                    base = args.base,
+                    chroot = getattr(args, "chroot", "full"),  # only the assets sub-parser defines it
+                    clean_assets = args.clean_assets,
+                    rom_only = args.rom_only,
+                    ksu = args.ksu,
+                )
 
             match args.command:
                 case EnumCommand.KERNEL:
