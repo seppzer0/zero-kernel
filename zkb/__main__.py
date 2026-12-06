@@ -189,7 +189,12 @@ def parse_args() -> argparse.Namespace:
         dest="conan_upload",
         help="upload Conan packages to remote"
     )
-    return parser_parent.parse_args(args)
+    parsed = parser_parent.parse_args(args)
+    # argparse stores the sub-command name as a plain string, while the
+    # dispatch below matches on EnumCommand members; normalise it here.
+    if parsed.command is not None:
+        parsed.command = EnumCommand(parsed.command)
+    return parsed
 
 
 def main() -> None:
