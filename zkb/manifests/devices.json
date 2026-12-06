@@ -41,9 +41,9 @@
             "aosp": {
                 "type": "git",
                 "path": "4.14-kernel-oneplus-msm8998",
-                "url": "https://github.com/roberto-sartori-gl/4.14-kernel-oneplus-msm8998",
-                "branch": "4.14.314/msm8998_oneplus",
-                "commit": ""
+                "url": "https://github.com/OnePlus-5-T/4.14-kernel-oneplus-msm8998",
+                "branch": "4.14.355/msm8998_oneplus",
+                "commit": "3719013ea210a7a84848027c71ed4146e1f56b7a"
             }
         }
     },
