@@ -69,6 +69,8 @@ class KernelBuilder(ModelConfig, IKernelBuilder):
         }
         op5_defconfigs = {
             "los": "lineage_oneplus5_defconfig",
+            # the aosp base ships no NetHunter config; the port patch adds this one
+            "aosp": "msm8998_oneplus_nh_defconfig",
             "pa": "vendor/paranoid_defconfig" if self.lkv == "4.14" else "paranoid_defconfig",
             "x": "msm8998_oneplus_android_defconfig" if self.lkv == "4.14" else "oneplus5_defconfig"
         }
