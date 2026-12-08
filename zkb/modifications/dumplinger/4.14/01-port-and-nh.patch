@@ -1,0 +1,1730 @@
+diff --git a/Android.mk b/Android.mk
+new file mode 100644
+--- /dev/null
++++ b/Android.mk
+@@ -0,0 +1,3 @@
++# The kernel and its in-tree drivers are built by LineageOS kernel build rules.
++# Stop Android.mk discovery here so vendor driver makefiles are not registered
++# as standalone Android modules alongside the platform's header libraries.
+diff --git a/Makefile b/Makefile
+index 971e87a8c..fe669b46a 100644
+--- a/Makefile
++++ b/Makefile
+@@ -512,9 +512,11 @@ ifneq ($(KBUILD_SRC),)
+ endif
+ 
+ ifeq ($(cc-name),clang)
+-ifneq ($(CROSS_COMPILE),)
+ CLANG_TRIPLE	?= $(CROSS_COMPILE)
++ifneq ($(CLANG_TRIPLE),)
+ CLANG_FLAGS	+= --target=$(notdir $(CLANG_TRIPLE:%-=%))
++endif
++ifneq ($(CROSS_COMPILE),)
+ GCC_TOOLCHAIN_DIR := $(dir $(shell which $(CROSS_COMPILE)elfedit))
+ CLANG_FLAGS	+= --prefix=$(GCC_TOOLCHAIN_DIR)$(notdir $(CROSS_COMPILE))
+ GCC_TOOLCHAIN	:= $(realpath $(GCC_TOOLCHAIN_DIR)/..)
+diff --git a/scripts/extract-cert.c b/scripts/extract-cert.c
+index 23dec5893..babb4f60b 100644
+--- a/scripts/extract-cert.c
++++ b/scripts/extract-cert.c
+@@ -122,6 +122,7 @@ int main(int argc, char **argv)
+ 		fclose(f);
+ 		exit(0);
+ 	} else if (!strncmp(cert_src, "pkcs11:", 7)) {
++#if !defined(OPENSSL_NO_ENGINE) || CRYPTOGRAPHY_IS_LIBRESSL
+ 		ENGINE *e;
+ 		struct {
+ 			const char *cert_id;
+@@ -144,6 +145,9 @@ int main(int argc, char **argv)
+ 		ENGINE_ctrl_cmd(e, "LOAD_CERT_CTRL", 0, &parms, NULL, 1);
+ 		ERR(!parms.cert, "Get X.509 from PKCS#11");
+ 		write_cert(parms.cert);
++#else
++		err(1, "PKCS#11 certificates require OpenSSL ENGINE support");
++#endif
+ 	} else {
+ 		BIO *b;
+ 		X509 *x509;
+diff --git a/scripts/sign-file.c b/scripts/sign-file.c
+index 399f8f51c..7bbb9421f 100644
+--- a/scripts/sign-file.c
++++ b/scripts/sign-file.c
+@@ -147,6 +147,7 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
+ 	EVP_PKEY *private_key;
+ 
+ 	if (!strncmp(private_key_name, "pkcs11:", 7)) {
++#if !defined(OPENSSL_NO_ENGINE) || CRYPTOGRAPHY_IS_LIBRESSL
+ 		ENGINE *e;
+ 
+ 		ENGINE_load_builtin_engines();
+@@ -163,6 +164,9 @@ static EVP_PKEY *read_private_key(const char *private_key_name)
+ 		private_key = ENGINE_load_private_key(e, private_key_name,
+ 						      NULL, NULL);
+ 		ERR(!private_key, "%s", private_key_name);
++#else
++		err(1, "PKCS#11 keys require OpenSSL ENGINE support");
++#endif
+ 	} else {
+ 		BIO *b;
+ 
+diff --git a/include/linux/typecheck.h b/include/linux/typecheck.h
+index 20d310331..2790bd645 100644
+--- a/include/linux/typecheck.h
++++ b/include/linux/typecheck.h
+@@ -7,8 +7,8 @@
+  * Always evaluates to 1 so you may use it easily in comparisons.
+  */
+ #define typecheck(type,x) \
+-({	type __dummy; \
+-	typeof(x) __dummy2; \
++({	type __dummy = { 0 }; \
++	typeof(x) __dummy2 = { 0 }; \
+ 	(void)(&__dummy == &__dummy2); \
+ 	1; \
+ })
+diff --git a/techpack/audio/dsp/usf.c b/techpack/audio/dsp/usf.c
+index 263ba1f8b..cfca821e4 100644
+--- a/techpack/audio/dsp/usf.c
++++ b/techpack/audio/dsp/usf.c
+@@ -1910,7 +1910,7 @@ static void usf_compat_xx_info_type(struct us_xx_info_type32 *us_xx_info32,
+ 
+ static int usf_set_tx_info32(struct usf_type *usf, unsigned long arg)
+ {
+-	struct us_tx_info_type32 config_tx32;
++	struct us_tx_info_type32 config_tx32 = { 0 };
+ 	struct us_tx_info_type config_tx;
+ 
+ 	int rc = copy_from_user(&config_tx32,
+@@ -1932,7 +1932,7 @@ static int usf_set_tx_info32(struct usf_type *usf, unsigned long arg)
+ 
+ static int usf_set_rx_info32(struct usf_type *usf, unsigned long arg)
+ {
+-	struct us_rx_info_type32 config_rx32;
++	struct us_rx_info_type32 config_rx32 = { 0 };
+ 	struct us_rx_info_type config_rx;
+ 
+ 	int rc = copy_from_user(&config_rx32,
+diff --git a/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c b/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c
+index 2f7bdecf9..42b01567f 100644
+--- a/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c
++++ b/drivers/staging/qca-wifi-host-cmn/hif/src/ce/ce_main.c
+@@ -1750,7 +1750,7 @@ hif_send_head(struct hif_opaque_softc *hif_ctx,
+ 
+ 	if (qdf_unlikely(ce_hdl == NULL)) {
+ 		HIF_ERROR("%s: error CE handle is null", __func__);
+-		return A_ERROR;
++		return QDF_STATUS_E_FAILURE;
+ 	}
+ 
+ 	QDF_NBUF_UPDATE_TX_PKT_COUNT(nbuf, QDF_NBUF_TX_PKT_HIF);
+diff --git a/drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c b/drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
+index b2ca24249..d93340895 100644
+--- a/drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
++++ b/drivers/staging/qcacld-3.0/core/dp/htt/htt_h2t.c
+@@ -616,7 +616,7 @@ htt_h2t_rx_ring_cfg_msg_hl(struct htt_pdev_t *pdev)
+ 
+ 	pkt = htt_htc_pkt_alloc(pdev);
+ 	if (!pkt)
+-		return A_ERROR; /* failure */
++		return QDF_STATUS_E_FAILURE;
+ 
+ 	/*
+ 	 * show that this is not a tx frame download
+@@ -632,7 +632,7 @@ htt_h2t_rx_ring_cfg_msg_hl(struct htt_pdev_t *pdev)
+ 		HTC_HEADER_LEN + HTC_HDR_ALIGNMENT_PADDING, 4, true);
+ 	if (!msg) {
+ 		htt_htc_pkt_free(pdev, pkt);
+-		return A_ERROR; /* failure */
++		return QDF_STATUS_E_FAILURE;
+ 	}
+ 	/*
+ 	 * Set the length of the message.
+diff --git a/lib/Makefile b/lib/Makefile
+index b3110d624..030377330 100644
+--- a/lib/Makefile
++++ b/lib/Makefile
+@@ -309,6 +309,7 @@ $(obj)/test_fortify/%.log: $(src)/test_fortify/%.c \
+ 			   $(srctree)/include/linux/fortify-string.h \
+ 			   $(srctree)/scripts/test_fortify.sh \
+ 			   FORCE
++	$(Q)mkdir -p $(dir $@)
+ 	$(call if_changed,test_fortify)
+ 
+ quiet_cmd_gen_fortify_log = GEN     $@
+diff --git a/techpack/audio/asoc/codecs/wcd_cpe_services.c b/techpack/audio/asoc/codecs/wcd_cpe_services.c
+index 9aa826b84..262b550d2 100644
+--- a/techpack/audio/asoc/codecs/wcd_cpe_services.c
++++ b/techpack/audio/asoc/codecs/wcd_cpe_services.c
+@@ -995,7 +995,7 @@ static enum cpe_svc_result broadcast_boot_event(
+ static enum cpe_process_result cpe_boot_initialize(struct cpe_info *t_info,
+ 	enum cpe_svc_result *cpe_rc)
+ {
+-	enum cpe_process_result rc = CPE_SVC_FAILED;
++	enum cpe_process_result rc = CPE_PROC_FAILED;
+ 	struct cpe_svc_notification payload;
+ 	struct cmi_core_svc_event_system_boot *p = NULL;
+ 
+@@ -1999,7 +1999,7 @@ enum cmi_api_result cmi_send_msg(void *message)
+ 		      GFP_ATOMIC);
+ 	if (!msg) {
+ 		CPE_SVC_REL_LOCK(&cpe_d.cpe_api_mutex, "cpe_api");
+-		return CPE_SVC_NO_MEMORY;
++		return CMI_API_NO_MEMORY;
+ 	}
+ 
+ 	if (CMI_HDR_GET_OBM_FLAG(hdr) == CMI_OBM_FLAG_OUT_BAND)
+@@ -2014,7 +2014,7 @@ enum cmi_api_result cmi_send_msg(void *message)
+ 	if (!msg->payload) {
+ 		kfree(msg);
+ 		CPE_SVC_REL_LOCK(&cpe_d.cpe_api_mutex, "cpe_api");
+-		return CPE_SVC_NO_MEMORY;
++		return CMI_API_NO_MEMORY;
+ 	}
+ 
+ 	msg->address = 0;
+diff --git a/lib/Makefile b/lib/Makefile
+index 030377330..1379c6ecc 100644
+--- a/lib/Makefile
++++ b/lib/Makefile
+@@ -298,6 +298,7 @@ TEST_FORTIFY_LOG = test_fortify.log
+ quiet_cmd_test_fortify = TEST    $@
+       cmd_test_fortify = $(CONFIG_SHELL) $(srctree)/scripts/test_fortify.sh \
+ 			$< $@ "$(NM)" $(CC) $(c_flags) \
++			-fbuiltin \
+ 			$(call cc-disable-warning,fortify-source) \
+ 			-DKBUILD_EXTRA_WARN1
+ 
+diff --git a/fs/proc/cmdline.c b/fs/proc/cmdline.c
+index 403cbb12a..4a24f4975 100644
+--- a/fs/proc/cmdline.c
++++ b/fs/proc/cmdline.c
+@@ -3,10 +3,37 @@
+ #include <linux/init.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
++#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
++#include <asm/setup.h>
++#endif
++
++#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
++#define INITRAMFS_STR_FIND "skip_initramf"
++#define INITRAMFS_STR_REPLACE "want_initramf"
++#define INITRAMFS_STR_LEN (sizeof(INITRAMFS_STR_FIND) - 1)
++
++static char proc_command_line[COMMAND_LINE_SIZE];
++
++static void proc_command_line_init(void) {
++	char *offset_addr;
++
++	strcpy(proc_command_line, saved_command_line);
++
++	offset_addr = strstr(proc_command_line, INITRAMFS_STR_FIND);
++	if (!offset_addr)
++		return;
++
++	memcpy(offset_addr, INITRAMFS_STR_REPLACE, INITRAMFS_STR_LEN);
++}
++#endif
+ 
+ static int cmdline_proc_show(struct seq_file *m, void *v)
+ {
++#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
++	seq_printf(m, "%s\n", proc_command_line);
++#else
+ 	seq_printf(m, "%s\n", saved_command_line);
++#endif
+ 	return 0;
+ }
+ 
+@@ -24,6 +51,10 @@ static const struct file_operations cmdline_proc_fops = {
+ 
+ static int __init proc_cmdline_init(void)
+ {
++#ifdef CONFIG_INITRAMFS_IGNORE_SKIP_FLAG
++	proc_command_line_init();
++#endif
++
+ 	proc_create("cmdline", 0, NULL, &cmdline_proc_fops);
+ 	return 0;
+ }
+diff --git a/init/initramfs.c b/init/initramfs.c
+index 13fd6952f..1c97f5582 100644
+--- a/init/initramfs.c
++++ b/init/initramfs.c
+@@ -614,7 +614,7 @@ static int __init skip_initramfs_param(char *str)
+ {
+ 	if (*str)
+ 		return 0;
+-	do_skip_initramfs = 1;
++	do_skip_initramfs = !IS_ENABLED(CONFIG_INITRAMFS_IGNORE_SKIP_FLAG);
+ 	return 1;
+ }
+ #ifdef CONFIG_DEBUG_RENAME_SKIP_INITRAMFS_BOOTPARAM
+diff --git a/usr/Kconfig b/usr/Kconfig
+index 8b4826de1..1e5c51172 100644
+--- a/usr/Kconfig
++++ b/usr/Kconfig
+@@ -22,6 +22,17 @@ config INITRAMFS_SOURCE
+ 
+ 	  If you are not sure, leave it blank.
+ 
++config INITRAMFS_IGNORE_SKIP_FLAG
++	bool "Force initramfs even when skip_initramfs is set"
++	default n
++	help
++	  Ignore skip_initramfs cmdline flag.
++
++	  This should only be used if you have no control over cmdline
++	  passed by your bootloader yet you can't use CMDLINE_FORCE.
++
++	  If unsure say N.
++
+ config INITRAMFS_FORCE
+ 	bool "Ignore the initramfs passed by the bootloader"
+ 	depends on CMDLINE_EXTEND || CMDLINE_FORCE
+Adapt the GSO context conversion from Linux v5.7, including the
+source/destination register alias fix in the shared-info pointer lookup.
+Keep unsupported timestamp and wire-length fields inaccessible.
+
+Upstream: cf62089b0edd7e74a1f474844b4d9f7b5697fb5c
+Fix prerequisite: 06a22d897d82f12776d44dbf0850f5895469cb2a
+
+diff --git a/include/uapi/linux/bpf.h b/include/uapi/linux/bpf.h
+index e071c1274630fdef7af704226c2f177f28b6f551..999e6d70a9d79de075f17612b268a3e5cc6ae380 100644
+--- a/include/uapi/linux/bpf.h
++++ b/include/uapi/linux/bpf.h
+@@ -1197,10 +1197,15 @@ struct __sk_buff {
+ 	__u32 remote_port;	/* Stored in network byte order */
+ 	__u32 local_port;	/* stored in host byte order */
+ 
+-	__bpf_md_ptr(struct bpf_flow_keys *, flow_keys);
+ 	/* ... here. */
++
+ 	__u32 data_meta;
++	__bpf_md_ptr(struct bpf_flow_keys *, flow_keys);
++	__u64 tstamp;
++	__u32 wire_len;
++	__u32 gso_segs;
+ 	__bpf_md_ptr(struct bpf_sock *, sk);
++	__u32 gso_size;
+ };
+ 
+ struct bpf_tunnel_key {
+diff --git a/net/core/filter.c b/net/core/filter.c
+index 6e08722ee70c0273ec2d8f6724239e652559453e..401119aa500844cb5c72ee9d9927bfd0d3632f74 100644
+--- a/net/core/filter.c
++++ b/net/core/filter.c
+@@ -4163,6 +4163,12 @@ static bool bpf_skb_is_valid_access(int off, int size, enum bpf_access_type type
+ 		if (size != sizeof(__u64))
+ 			return false;
+ 		break;
++	/* Preserve the unsupported timestamp/wire-length access restrictions.
++	 * Their UAPI slots are required for the canonical GSO/socket offsets.
++	 */
++	case bpf_ctx_range(struct __sk_buff, tstamp):
++	case bpf_ctx_range(struct __sk_buff, wire_len):
++		return false;
+ 	case offsetof(struct __sk_buff, sk):
+ 		if (type == BPF_WRITE || size != sizeof(__u64))
+ 			return false;
+@@ -4686,6 +4692,27 @@ static bool flow_dissector_is_valid_access(int off, int size,
+ 	return bpf_skb_is_valid_access(off, size, type, prog, info);
+ }
+ 
++static struct bpf_insn *bpf_convert_shinfo_access(const struct bpf_insn *si,
++						  struct bpf_insn *insn)
++{
++	/* si->dst_reg = skb_shinfo(SKB); */
++#ifdef NET_SKBUFF_DATA_USES_OFFSET
++	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, end),
++			      BPF_REG_AX, si->src_reg,
++			      offsetof(struct sk_buff, end));
++	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, head),
++			      si->dst_reg, si->src_reg,
++			      offsetof(struct sk_buff, head));
++	*insn++ = BPF_ALU64_REG(BPF_ADD, si->dst_reg, BPF_REG_AX);
++#else
++	*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, end),
++			      si->dst_reg, si->src_reg,
++			      offsetof(struct sk_buff, end));
++#endif
++
++	return insn;
++}
++
+ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
+ 				  const struct bpf_insn *si,
+ 				  struct bpf_insn *insn_buf,
+@@ -4988,6 +5015,22 @@ static u32 bpf_convert_ctx_access(enum bpf_access_type type,
+ 		*insn++ = BPF_LDX_MEM(BPF_SIZEOF(void *), si->dst_reg,
+ 				      si->src_reg, off);
+ 		break;
++	case offsetof(struct __sk_buff, gso_segs):
++		insn = bpf_convert_shinfo_access(si, insn);
++		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct skb_shared_info, gso_segs),
++				      si->dst_reg, si->dst_reg,
++				      bpf_target_off(struct skb_shared_info,
++						     gso_segs, 2,
++						     target_size));
++		break;
++	case offsetof(struct __sk_buff, gso_size):
++		insn = bpf_convert_shinfo_access(si, insn);
++		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct skb_shared_info, gso_size),
++				      si->dst_reg, si->dst_reg,
++				      bpf_target_off(struct skb_shared_info,
++						     gso_size, 2,
++						     target_size));
++		break;
+ 	case offsetof(struct __sk_buff, sk):
+ 		*insn++ = BPF_LDX_MEM(BPF_FIELD_SIZEOF(struct sk_buff, sk),
+ 				      si->dst_reg, si->src_reg,
+Backport upstream 9cbe1f5a32dcd6d0508326f7d9098e5bc380a4fe.
+This kernel continues to reject ALU32 ARSH; only the existing ALU64
+operation gains range tracking. The 0/1 cgroup verdict check is unchanged.
+
+diff --git a/include/linux/tnum.h b/include/linux/tnum.h
+--- a/include/linux/tnum.h
++++ b/include/linux/tnum.h
+@@ -23,8 +23,10 @@ struct tnum tnum_range(u64 min, u64 max);
+ /* Arithmetic and logical ops */
+ /* Shift a tnum left (by a fixed shift) */
+ struct tnum tnum_lshift(struct tnum a, u8 shift);
+-/* Shift a tnum right (by a fixed shift) */
++/* Shift (rsh) a tnum right (by a fixed shift) */
+ struct tnum tnum_rshift(struct tnum a, u8 shift);
++/* Shift (arsh) a tnum right (by a fixed min_shift) */
++struct tnum tnum_arshift(struct tnum a, u8 min_shift);
+ /* Add two tnums, return @a + @b */
+ struct tnum tnum_add(struct tnum a, struct tnum b);
+ /* Subtract two tnums, return @a - @b */
+diff --git a/kernel/bpf/tnum.c b/kernel/bpf/tnum.c
+--- a/kernel/bpf/tnum.c
++++ b/kernel/bpf/tnum.c
+@@ -43,6 +43,16 @@ struct tnum tnum_rshift(struct tnum a, u8 shift)
+ 	return TNUM(a.value >> shift, a.mask >> shift);
+ }
+ 
++struct tnum tnum_arshift(struct tnum a, u8 min_shift)
++{
++	/* if a.value is negative, arithmetic shifting by minimum shift
++	 * will have larger negative offset compared to more shifting.
++	 * If a.value is nonnegative, arithmetic shifting by minimum shift
++	 * will have larger positive offset compare to more shifting.
++	 */
++	return TNUM((s64)a.value >> min_shift, (s64)a.mask >> min_shift);
++}
++
+ struct tnum tnum_add(struct tnum a, struct tnum b)
+ {
+ 	u64 sm, sv, sigma, chi, mu;
+diff --git a/kernel/bpf/verifier.c b/kernel/bpf/verifier.c
+--- a/kernel/bpf/verifier.c
++++ b/kernel/bpf/verifier.c
+@@ -2974,6 +2974,29 @@ static int adjust_scalar_min_max_vals(struct bpf_verifier_env *env,
+ 		/* We may learn something more from the var_off */
+ 		__update_reg_bounds(dst_reg);
+ 		break;
++	case BPF_ARSH:
++		if (umax_val >= insn_bitness) {
++			/* Shifts greater than 31 or 63 are undefined.
++			 * This includes shifts by a negative number.
++			 */
++			mark_reg_unknown(env, regs, insn->dst_reg);
++			break;
++		}
++
++		/* Upon reaching here, src_known is true and
++		 * umax_val is equal to umin_val.
++		 */
++		dst_reg->smin_value >>= umin_val;
++		dst_reg->smax_value >>= umin_val;
++		dst_reg->var_off = tnum_arshift(dst_reg->var_off, umin_val);
++
++		/* blow away the dst_reg umin_value/umax_value and rely on
++		 * dst_reg var_off to refine the result.
++		 */
++		dst_reg->umin_value = 0;
++		dst_reg->umax_value = U64_MAX;
++		__update_reg_bounds(dst_reg);
++		break;
+ 	default:
+ 		mark_reg_unknown(env, regs, insn->dst_reg);
+ 		break;
+Adapt upstream ab3948f58ff841e51feb845720624665ef5b7ef3 and
+05d351102dbe4e103d6bdac18b1122cd3cd04925 to the 4.14 shmem-based
+memfd implementation. Android 17 bitmap parceling requests this seal.
+Preserve existing shared writers while rejecting new shared writers,
+write syscalls and hole punching. Private COW mappings retain VM_MAYWRITE.
+This kernel does not support sealing hugetlb memfds, which remains unchanged.
+
+diff --git a/include/uapi/linux/fcntl.h b/include/uapi/linux/fcntl.h
+index 6448cdd9a350d3a0c6513c7a76aad29a68689bd4..a2f8658f1c555235de9fb4581acb113339981bdf 100644
+--- a/include/uapi/linux/fcntl.h
++++ b/include/uapi/linux/fcntl.h
+@@ -41,6 +41,7 @@
+ #define F_SEAL_SHRINK	0x0002	/* prevent file from shrinking */
+ #define F_SEAL_GROW	0x0004	/* prevent file from growing */
+ #define F_SEAL_WRITE	0x0008	/* prevent writes */
++#define F_SEAL_FUTURE_WRITE	0x0010  /* prevent future writes while mapped */
+ /* (1U << 31) is reserved for signed error codes */
+ 
+ /*
+diff --git a/mm/shmem.c b/mm/shmem.c
+index fdac58cd4d17f7639fd312e5e331c34c13748778..46c19dc216b62a3ce4f6c86f8fab4a16100af2d7 100644
+--- a/mm/shmem.c
++++ b/mm/shmem.c
+@@ -2169,6 +2169,21 @@ int shmem_lock(struct file *file, int lock, struct user_struct *user)
+ 
+ static int shmem_mmap(struct file *file, struct vm_area_struct *vma)
+ {
++	struct shmem_inode_info *info = SHMEM_I(file_inode(file));
++
++	if (info->seals & F_SEAL_FUTURE_WRITE) {
++		/* New writable shared mappings must not bypass the seal. */
++		if ((vma->vm_flags & VM_SHARED) && (vma->vm_flags & VM_WRITE))
++			return -EPERM;
++
++		/*
++		 * Prevent mprotect from making a new shared mapping writable.
++		 * Keep VM_MAYWRITE on private mappings for fork-time COW.
++		 */
++		if (vma->vm_flags & VM_SHARED)
++			vma->vm_flags &= ~VM_MAYWRITE;
++	}
++
+ 	file_accessed(file);
+ 	vma->vm_ops = &shmem_vm_ops;
+ 	if (IS_ENABLED(CONFIG_TRANSPARENT_HUGE_PAGECACHE) &&
+@@ -2423,8 +2438,9 @@ shmem_write_begin(struct file *file, struct address_space *mapping,
+ 	pgoff_t index = pos >> PAGE_SHIFT;
+ 
+ 	/* i_mutex is held by caller */
+-	if (unlikely(info->seals & (F_SEAL_WRITE | F_SEAL_GROW))) {
+-		if (info->seals & F_SEAL_WRITE)
++	if (unlikely(info->seals & (F_SEAL_GROW |
++				   F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) {
++		if (info->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))
+ 			return -EPERM;
+ 		if ((info->seals & F_SEAL_GROW) && pos + len > inode->i_size)
+ 			return -EPERM;
+@@ -2784,7 +2800,8 @@ static int shmem_wait_for_pins(struct address_space *mapping)
+ #define F_ALL_SEALS (F_SEAL_SEAL | \
+ 		     F_SEAL_SHRINK | \
+ 		     F_SEAL_GROW | \
+-		     F_SEAL_WRITE)
++		     F_SEAL_WRITE | \
++		     F_SEAL_FUTURE_WRITE)
+ 
+ int shmem_add_seals(struct file *file, unsigned int seals)
+ {
+@@ -2808,6 +2825,7 @@ int shmem_add_seals(struct file *file, unsigned int seals)
+ 	 *   SEAL_SHRINK: Prevent the file from shrinking
+ 	 *   SEAL_GROW: Prevent the file from growing
+ 	 *   SEAL_WRITE: Prevent write access to the file
++	 *   SEAL_FUTURE_WRITE: Prevent writes except through existing mappings
+ 	 *
+ 	 * As we don't require any trust relationship between two parties, we
+ 	 * must prevent seals from being removed. Therefore, sealing a file
+@@ -2911,7 +2929,7 @@ static long shmem_fallocate(struct file *file, int mode, loff_t offset,
+ 		DECLARE_WAIT_QUEUE_HEAD_ONSTACK(shmem_falloc_waitq);
+ 
+ 		/* protected by i_mutex */
+-		if (info->seals & F_SEAL_WRITE) {
++		if (info->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) {
+ 			error = -EPERM;
+ 			goto out;
+ 		}
+--- a/net/mac80211/cfg.c
++++ b/net/mac80211/cfg.c
+@@ -580,7 +580,8 @@ static int ieee80211_set_monitor_channel
+ 			ret = ieee80211_vif_use_channel(sdata, chandef,
+ 					IEEE80211_CHANCTX_EXCLUSIVE);
+ 		}
+-	} else if (local->open_count == local->monitors) {
++       // Patch: Always allow channel change, even if a normal virtual interface is present
++       } else /*if (local->open_count == local->monitors)*/ {
+ 		local->_oper_chandef = *chandef;
+ 		ieee80211_hw_config(local, 0);
+ 	}
+--- a/net/mac80211/tx.c
++++ b/net/mac80211/tx.c
+@@ -795,11 +795,19 @@ ieee80211_tx_h_sequence(struct ieee80211
+ 
+ 	/*
+ 	 * Packet injection may want to control the sequence
+-	 * number, if we have no matching interface then we
+-	 * neither assign one ourselves nor ask the driver to.
++	 * number, so if an injected packet is found, skip
++	 * renumbering it. Also make the packet NO_ACK to avoid
++	 * excessive retries (ACKing and retrying should be
++	 * handled by the injecting application).
++	 * FIXME This may break hostapd and some other injectors.
++	 * This should be done using a radiotap flag.
+ 	 */
+-	if (unlikely(info->control.vif->type == NL80211_IFTYPE_MONITOR))
++	if (unlikely((info->flags & IEEE80211_TX_CTL_INJECTED) &&
++	   !(tx->sdata->u.mntr.flags & MONITOR_FLAG_COOK_FRAMES))) {
++		if (!ieee80211_has_morefrags(hdr->frame_control))
++			info->flags |= IEEE80211_TX_CTL_NO_ACK;
+ 		return TX_CONTINUE;
++	}
+ 
+ 	if (unlikely(ieee80211_is_ctl(hdr->frame_control)))
+ 		return TX_CONTINUE;
+@@ -1659,7 +1667,10 @@ void ieee80211_xmit(struct ieee80211_sub
+ 		}
+ 	}
+ 
+-	ieee80211_set_qos_hdr(sdata, skb);
++        // Don't overwrite QoS header in monitor mode
++        if (likely(info->control.vif->type != NL80211_IFTYPE_MONITOR)) {
++            ieee80211_set_qos_hdr(sdata, skb);
++        }
+ 	ieee80211_tx(sdata, sta, skb, false);
+ }
+ 
+--- a/net/wireless/chan.c
++++ b/net/wireless/chan.c
+@@ -857,8 +857,10 @@ int cfg80211_set_monitor_channel(struct
+ {
+ 	if (!rdev->ops->set_monitor_channel)
+ 		return -EOPNOTSUPP;
+-	if (!cfg80211_has_monitors_only(rdev))
+-		return -EBUSY;
++	// Always allow user to change channel, even if there is another normal
++	// virtual interface using the device.
++	//if (!cfg80211_has_monitors_only(rdev))
++	//	return -EBUSY;
+ 
+ 	return rdev_set_monitor_channel(rdev, chandef);
+ }
+--- a/drivers/net/wireless/zydas/zd1211rw/zd_mac.c
++++ b/drivers/net/wireless/zydas/zd1211rw/zd_mac.c
+@@ -242,14 +242,19 @@ void zd_mac_clear(struct zd_mac *mac)
+ static int set_rx_filter(struct zd_mac *mac)
+ {
+ 	unsigned long flags;
+-	u32 filter = STA_RX_FILTER;
++	struct zd_ioreq32 ioreqs[] = {
++		{CR_RX_FILTER, STA_RX_FILTER},
++		{ CR_SNIFFER_ON, 0U },
++	};
+ 
+ 	spin_lock_irqsave(&mac->lock, flags);
+-	if (mac->pass_ctrl)
+-		filter |= RX_FILTER_CTRL;
++	if (mac->pass_ctrl) {
++		ioreqs[0].value |= 0xFFFFFFFF;
++		ioreqs[1].value = 0x1;
++	}
+ 	spin_unlock_irqrestore(&mac->lock, flags);
+ 
+-	return zd_iowrite32(&mac->chip, CR_RX_FILTER, filter);
++	return zd_iowrite32a(&mac->chip, ioreqs, ARRAY_SIZE(ioreqs));
+ }
+ 
+ static int set_mac_and_bssid(struct zd_mac *mac)
+@@ -1057,7 +1062,8 @@ int zd_mac_rx(struct ieee80211_hw *hw, c
+ 	/* Caller has to ensure that length >= sizeof(struct rx_status). */
+ 	status = (struct rx_status *)
+ 		(buffer + (length - sizeof(struct rx_status)));
+-	if (status->frame_status & ZD_RX_ERROR) {
++	if ((status->frame_status & ZD_RX_ERROR) || 
++		(status->frame_status & ~0x21)) {
+ 		if (mac->pass_failed_fcs &&
+ 				(status->frame_status & ZD_RX_CRC32_ERROR)) {
+ 			stats.flag |= RX_FLAG_FAILED_FCS_CRC;
+@@ -1400,7 +1406,7 @@ struct ieee80211_hw *zd_mac_alloc_hw(str
+ 	ieee80211_hw_set(hw, MFP_CAPABLE);
+ 	ieee80211_hw_set(hw, HOST_BROADCAST_PS_BUFFERING);
+ 	ieee80211_hw_set(hw, RX_INCLUDES_FCS);
+-	ieee80211_hw_set(hw, SIGNAL_UNSPEC);
++	ieee80211_hw_set(hw, SIGNAL_DBM);
+ 
+ 	hw->wiphy->interface_modes =
+ 		BIT(NL80211_IFTYPE_MESH_POINT) |
+--- a/drivers/net/wireless/realtek/rtl818x/rtl8187/dev.c
++++ b/drivers/net/wireless/realtek/rtl818x/rtl8187/dev.c
+@@ -251,8 +251,17 @@ static void rtl8187_tx(struct ieee80211_
+ 	flags |= RTL818X_TX_DESC_FLAG_NO_ENC;
+ 
+ 	flags |= ieee80211_get_tx_rate(dev, info)->hw_value << 24;
++
++	// When this flag is set the firmware waits untill ALL fragments have
++	// reached the USB device. Then it sends the first fragment and waits
++	// for ACKS's. Of course in monitor mode it won't detect these ACK's.
+ 	if (ieee80211_has_morefrags(tx_hdr->frame_control))
+-		flags |= RTL818X_TX_DESC_FLAG_MOREFRAG;
++	{
++		// If info->control.vif is NULL it's most likely in monitor mode
++		if (likely(info->control.vif != NULL && info->control.vif->type != NL80211_IFTYPE_MONITOR)) {
++			flags |= RTL818X_TX_DESC_FLAG_MOREFRAG;
++		}
++	}
+ 
+ 	/* HW will perform RTS-CTS when only RTS flags is set.
+ 	 * HW will perform CTS-to-self when both RTS and CTS flags are set.
+From a947cee612f6a896740b66395f7d22f77b39900f Mon Sep 17 00:00:00 2001
+From: Re4son <Re4son@users.noreply.github.com>
+Date: Thu, 22 Aug 2019 12:02:38 +1000
+Subject: [PATCH] Resolve conflict with wcn39xx driver
+
+Signed-off-by: Re4son <Re4son@users.noreply.github.com>
+---
+ drivers/net/wireless/ath/ath9k/htc_drv_init.c | 2 +-
+ drivers/net/wireless/ath/ath9k/htc_drv_main.c | 6 +++---
+ drivers/net/wireless/ath/ath9k/htc_drv_txrx.c | 2 +-
+ drivers/net/wireless/ath/ath9k/htc_hst.c      | 6 +++---
+ drivers/net/wireless/ath/ath9k/htc_hst.h      | 6 +++---
+ drivers/net/wireless/ath/ath9k/wmi.c          | 2 +-
+ 6 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/net/wireless/ath/ath9k/htc_drv_init.c b/drivers/net/wireless/ath/ath9k/htc_drv_init.c
+index da2164b0cccc..752bdcf50bfc 100644
+--- a/drivers/net/wireless/ath/ath9k/htc_drv_init.c
++++ b/drivers/net/wireless/ath/ath9k/htc_drv_init.c
+@@ -134,7 +134,7 @@ static inline int ath9k_htc_connect_svc(struct ath9k_htc_priv *priv,
+ 	req.ep_callbacks.rx = ath9k_htc_rxep;
+ 	req.ep_callbacks.tx = tx;
+ 
+-	return htc_connect_service(priv->htc, &req, ep_id);
++	return htc_connect_service_hst(priv->htc, &req, ep_id);
+ }
+ 
+ static int ath9k_init_htc_services(struct ath9k_htc_priv *priv, u16 devid,
+diff --git a/drivers/net/wireless/ath/ath9k/htc_drv_main.c b/drivers/net/wireless/ath/ath9k/htc_drv_main.c
+index a553c91d41a1..c4328f351c5d 100644
+--- a/drivers/net/wireless/ath/ath9k/htc_drv_main.c
++++ b/drivers/net/wireless/ath/ath9k/htc_drv_main.c
+@@ -226,7 +226,7 @@ void ath9k_htc_reset(struct ath9k_htc_priv *priv)
+ 	WMI_CMD_BUF(WMI_SET_MODE_CMDID, &htc_mode);
+ 
+ 	WMI_CMD(WMI_ENABLE_INTR_CMDID);
+-	htc_start(priv->htc);
++	htc_start_hst(priv->htc);
+ 	ath9k_htc_vif_reconfig(priv);
+ 	ieee80211_wake_queues(priv->hw);
+ 
+@@ -302,7 +302,7 @@ static int ath9k_htc_set_channel(struct ath9k_htc_priv *priv,
+ 	if (ret)
+ 		goto err;
+ 
+-	htc_start(priv->htc);
++	htc_start_hst(priv->htc);
+ 
+ 	if (!test_bit(ATH_OP_SCANNING, &common->op_flags) &&
+ 	    !(hw->conf.flags & IEEE80211_CONF_OFFCHANNEL))
+@@ -955,7 +955,7 @@ static int ath9k_htc_start(struct ieee80211_hw *hw)
+ 			"Failed to update capability in target\n");
+ 
+ 	clear_bit(ATH_OP_INVALID, &common->op_flags);
+-	htc_start(priv->htc);
++	htc_start_hst(priv->htc);
+ 
+ 	spin_lock_bh(&priv->tx.tx_lock);
+ 	priv->tx.flags &= ~ATH9K_HTC_OP_TX_QUEUES_STOP;
+diff --git a/drivers/net/wireless/ath/ath9k/htc_drv_txrx.c b/drivers/net/wireless/ath/ath9k/htc_drv_txrx.c
+index b38a586ea59a..aecf391bd4c5 100644
+--- a/drivers/net/wireless/ath/ath9k/htc_drv_txrx.c
++++ b/drivers/net/wireless/ath/ath9k/htc_drv_txrx.c
+@@ -543,7 +543,7 @@ void ath9k_htc_tx_drain(struct ath9k_htc_priv *priv)
+ 	 * Ensure that all pending TX frames are flushed,
+ 	 * and that the TX completion/failed tasklets is killed.
+ 	 */
+-	htc_stop(priv->htc);
++	htc_stop_hst(priv->htc);
+ 	tasklet_kill(&priv->wmi->wmi_event_tasklet);
+ 	tasklet_kill(&priv->tx_failed_tasklet);
+ 
+diff --git a/drivers/net/wireless/ath/ath9k/htc_hst.c b/drivers/net/wireless/ath/ath9k/htc_hst.c
+index 1bf63a4efb4c..13755c7c50ca 100644
+--- a/drivers/net/wireless/ath/ath9k/htc_hst.c
++++ b/drivers/net/wireless/ath/ath9k/htc_hst.c
+@@ -228,7 +228,7 @@ int htc_init(struct htc_target *target)
+ 	return htc_setup_complete(target);
+ }
+ 
+-int htc_connect_service(struct htc_target *target,
++int htc_connect_service_hst(struct htc_target *target,
+ 		     struct htc_service_connreq *service_connreq,
+ 		     enum htc_endpoint_id *conn_rsp_epid)
+ {
+@@ -301,12 +301,12 @@ int htc_send_epid(struct htc_target *target, struct sk_buff *skb,
+ 	return htc_issue_send(target, skb, skb->len, 0, epid);
+ }
+ 
+-void htc_stop(struct htc_target *target)
++void htc_stop_hst(struct htc_target *target)
+ {
+ 	target->hif->stop(target->hif_dev);
+ }
+ 
+-void htc_start(struct htc_target *target)
++void htc_start_hst(struct htc_target *target)
+ {
+ 	target->hif->start(target->hif_dev);
+ }
+diff --git a/drivers/net/wireless/ath/ath9k/htc_hst.h b/drivers/net/wireless/ath/ath9k/htc_hst.h
+index 06474ccc7696..0bd3e6b7199b 100644
+--- a/drivers/net/wireless/ath/ath9k/htc_hst.h
++++ b/drivers/net/wireless/ath/ath9k/htc_hst.h
+@@ -203,14 +203,14 @@ struct htc_comp_msg {
+ } __packed;
+ 
+ int htc_init(struct htc_target *target);
+-int htc_connect_service(struct htc_target *target,
++int htc_connect_service_hst(struct htc_target *target,
+ 			  struct htc_service_connreq *service_connreq,
+ 			  enum htc_endpoint_id *conn_rsp_eid);
+ int htc_send(struct htc_target *target, struct sk_buff *skb);
+ int htc_send_epid(struct htc_target *target, struct sk_buff *skb,
+ 		  enum htc_endpoint_id epid);
+-void htc_stop(struct htc_target *target);
+-void htc_start(struct htc_target *target);
++void htc_stop_hst(struct htc_target *target);
++void htc_start_hst(struct htc_target *target);
+ void htc_sta_drain(struct htc_target *target, u8 idx);
+ 
+ void ath9k_htc_rx_msg(struct htc_target *htc_handle,
+diff --git a/drivers/net/wireless/ath/ath9k/wmi.c b/drivers/net/wireless/ath/ath9k/wmi.c
+index 64a354fa78ab..6c6d41845f4d 100644
+--- a/drivers/net/wireless/ath/ath9k/wmi.c
++++ b/drivers/net/wireless/ath/ath9k/wmi.c
+@@ -261,7 +261,7 @@ int ath9k_wmi_connect(struct htc_target *htc, struct wmi *wmi,
+ 	connect.ep_callbacks.rx = ath9k_wmi_ctrl_rx;
+ 	connect.service_id = WMI_CONTROL_SVC;
+ 
+-	ret = htc_connect_service(htc, &connect, &wmi->ctrl_epid);
++	ret = htc_connect_service_hst(htc, &connect, &wmi->ctrl_epid);
+ 	if (ret)
+ 		return ret;
+ 
+-- 
+2.25.1
+
+diff --git a/arch/arm64/configs/msm8998_oneplus_nh_defconfig b/arch/arm64/configs/msm8998_oneplus_nh_defconfig
+new file mode 100644
+index 0000000..88a8cdf
+--- /dev/null
++++ b/arch/arm64/configs/msm8998_oneplus_nh_defconfig
+@@ -0,0 +1,920 @@
++# CONFIG_FHANDLE is not set
++CONFIG_AUDIT=y
++CONFIG_NO_HZ=y
++CONFIG_HIGH_RES_TIMERS=y
++CONFIG_IRQ_TIME_ACCOUNTING=y
++CONFIG_TASKSTATS=y
++CONFIG_TASK_DELAY_ACCT=y
++CONFIG_TASK_XACCT=y
++CONFIG_TASK_IO_ACCOUNTING=y
++CONFIG_PSI=y
++CONFIG_RCU_EXPERT=y
++CONFIG_RCU_FAST_NO_HZ=y
++CONFIG_RCU_NOCB_CPU=y
++CONFIG_IKCONFIG=y
++CONFIG_IKCONFIG_PROC=y
++CONFIG_LOG_CPU_MAX_BUF_SHIFT=15
++CONFIG_PELT_UTIL_HALFLIFE_16=y
++CONFIG_UCLAMP_TASK=y
++CONFIG_UCLAMP_BUCKETS_COUNT=20
++CONFIG_CGROUPS=y
++CONFIG_MEMCG=y
++CONFIG_MEMCG_SWAP=y
++CONFIG_BLK_CGROUP=y
++CONFIG_CGROUP_SCHED=y
++CONFIG_UCLAMP_TASK_GROUP=y
++CONFIG_CGROUP_FREEZER=y
++CONFIG_CPUSETS=y
++CONFIG_CGROUP_CPUACCT=y
++CONFIG_CGROUP_BPF=y
++CONFIG_NAMESPACES=y
++CONFIG_USER_NS=y
++CONFIG_DEFAULT_USE_ENERGY_AWARE=y
++CONFIG_BLK_DEV_INITRD=y
++# CONFIG_RD_BZIP2 is not set
++# CONFIG_RD_LZMA is not set
++# CONFIG_RD_XZ is not set
++# CONFIG_RD_LZO is not set
++# CONFIG_RD_LZ4 is not set
++CONFIG_BPF_SYSCALL=y
++CONFIG_BPF_JIT_ALWAYS_ON=y
++CONFIG_USERFAULTFD=y
++CONFIG_EMBEDDED=y
++# CONFIG_SLUB_DEBUG is not set
++# CONFIG_COMPAT_BRK is not set
++CONFIG_SLAB_FREELIST_RANDOM=y
++CONFIG_SLAB_FREELIST_HARDENED=y
++CONFIG_PROFILING=y
++CONFIG_KPROBES=y
++CONFIG_JUMP_LABEL=y
++CONFIG_CC_STACKPROTECTOR_STRONG=y
++# CONFIG_VMAP_STACK is not set
++CONFIG_REFCOUNT_FULL=y
++CONFIG_MODULES=y
++CONFIG_MODULE_UNLOAD=y
++CONFIG_MODVERSIONS=y
++CONFIG_PARTITION_ADVANCED=y
++CONFIG_CFQ_GROUP_IOSCHED=y
++CONFIG_ARCH_QCOM=y
++CONFIG_ARCH_MSM8998=y
++CONFIG_ARCH_ONEPLUS_CHEESEBURGER=y
++CONFIG_ARCH_ONEPLUS_DUMPLING=y
++CONFIG_PCI=y
++CONFIG_PCIEPORTBUS=y
++CONFIG_PCIEASPM_POWERSAVE=y
++CONFIG_PCIE_DPC=y
++CONFIG_PCIE_PTM=y
++CONFIG_PCIE_DW_PLAT=y
++CONFIG_ARM64_ERRATUM_1286807=y
++CONFIG_SCHED_MC=y
++CONFIG_NR_CPUS=8
++CONFIG_PREEMPT=y
++CONFIG_HZ_300=y
++CONFIG_ARM64_REG_REBALANCE_ON_CTX_SW=y
++CONFIG_CMA=y
++CONFIG_ZPOOL=y
++CONFIG_Z3FOLD=y
++CONFIG_ZSMALLOC=y
++CONFIG_BALANCE_ANON_FILE_RECLAIM=y
++CONFIG_SECCOMP=y
++CONFIG_ARM64_SSBD=y
++CONFIG_ARMV8_DEPRECATED=y
++CONFIG_SWP_EMULATION=y
++CONFIG_CP15_BARRIER_EMULATION=y
++CONFIG_SETEND_EMULATION=y
++CONFIG_ARM64_SW_TTBR0_PAN=y
++CONFIG_RANDOMIZE_BASE=y
++# CONFIG_EFI is not set
++CONFIG_BUILD_ARM64_APPENDED_DTB_IMAGE=y
++# CONFIG_CORE_DUMP_DEFAULT_ELF_HEADERS is not set
++CONFIG_COMPAT=y
++CONFIG_COMPAT_VDSO=y
++CONFIG_PM_WAKELOCKS=y
++CONFIG_PM_WAKELOCKS_LIMIT=0
++# CONFIG_PM_WAKELOCKS_GC is not set
++CONFIG_PM_DEBUG=y
++CONFIG_CPU_IDLE=y
++CONFIG_CPU_IDLE_GOV_LADDER=y
++CONFIG_ARM_CPUIDLE=y
++CONFIG_CPU_FREQ=y
++CONFIG_CPU_FREQ_STAT=y
++CONFIG_CPU_FREQ_TIMES=y
++CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
++CONFIG_CPU_FREQ_GOV_POWERSAVE=y
++CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
++CONFIG_SCHEDUTIL_UP_RATE_LIMIT=500
++CONFIG_SCHEDUTIL_DOWN_RATE_LIMIT=20000
++CONFIG_CPU_FREQ_GOV_INTERACTIVE=y
++CONFIG_CPU_FREQ_MSM=y
++CONFIG_NET=y
++CONFIG_PACKET=y
++CONFIG_UNIX=y
++CONFIG_XFRM_USER=y
++CONFIG_XFRM_INTERFACE=y
++CONFIG_XFRM_STATISTICS=y
++CONFIG_NET_KEY=y
++CONFIG_INET=y
++CONFIG_IP_MULTICAST=y
++CONFIG_IP_ADVANCED_ROUTER=y
++CONFIG_IP_MULTIPLE_TABLES=y
++CONFIG_IP_ROUTE_VERBOSE=y
++CONFIG_IP_PNP=y
++CONFIG_IP_PNP_DHCP=y
++CONFIG_NET_IPGRE_DEMUX=y
++CONFIG_NET_IPVTI=y
++CONFIG_INET_AH=y
++CONFIG_INET_ESP=y
++CONFIG_INET_IPCOMP=y
++# CONFIG_INET_XFRM_MODE_BEET is not set
++CONFIG_INET_UDP_DIAG=y
++CONFIG_INET_DIAG_DESTROY=y
++CONFIG_IPV6_ROUTER_PREF=y
++CONFIG_IPV6_ROUTE_INFO=y
++CONFIG_IPV6_OPTIMISTIC_DAD=y
++CONFIG_INET6_AH=y
++CONFIG_INET6_ESP=y
++CONFIG_INET6_IPCOMP=y
++CONFIG_IPV6_MIP6=y
++CONFIG_IPV6_VTI=y
++CONFIG_IPV6_MULTIPLE_TABLES=y
++CONFIG_IPV6_SUBTREES=y
++CONFIG_NETLABEL=y
++CONFIG_NETFILTER=y
++# CONFIG_BRIDGE_NETFILTER is not set
++CONFIG_NF_CONNTRACK=y
++CONFIG_NF_CONNTRACK_SECMARK=y
++CONFIG_NF_CONNTRACK_EVENTS=y
++CONFIG_NF_CONNTRACK_AMANDA=y
++CONFIG_NF_CONNTRACK_FTP=y
++CONFIG_NF_CONNTRACK_H323=y
++CONFIG_NF_CONNTRACK_IRC=y
++CONFIG_NF_CONNTRACK_NETBIOS_NS=y
++CONFIG_NF_CONNTRACK_PPTP=y
++CONFIG_NF_CONNTRACK_SANE=y
++CONFIG_NF_CONNTRACK_TFTP=y
++CONFIG_NF_CT_NETLINK=y
++CONFIG_NETFILTER_XT_TARGET_CLASSIFY=y
++CONFIG_NETFILTER_XT_TARGET_CONNMARK=y
++CONFIG_NETFILTER_XT_TARGET_CONNSECMARK=y
++CONFIG_NETFILTER_XT_TARGET_IDLETIMER=y
++CONFIG_NETFILTER_XT_TARGET_LOG=y
++CONFIG_NETFILTER_XT_TARGET_MARK=y
++CONFIG_NETFILTER_XT_TARGET_NFLOG=y
++CONFIG_NETFILTER_XT_TARGET_NFQUEUE=y
++CONFIG_NETFILTER_XT_TARGET_NOTRACK=y
++CONFIG_NETFILTER_XT_TARGET_TEE=y
++CONFIG_NETFILTER_XT_TARGET_TPROXY=y
++CONFIG_NETFILTER_XT_TARGET_TRACE=y
++CONFIG_NETFILTER_XT_TARGET_SECMARK=y
++CONFIG_NETFILTER_XT_TARGET_TCPMSS=y
++CONFIG_NETFILTER_XT_MATCH_BPF=y
++CONFIG_NETFILTER_XT_MATCH_COMMENT=y
++CONFIG_NETFILTER_XT_MATCH_CONNLIMIT=y
++CONFIG_NETFILTER_XT_MATCH_CONNMARK=y
++CONFIG_NETFILTER_XT_MATCH_CONNTRACK=y
++CONFIG_NETFILTER_XT_MATCH_DSCP=y
++CONFIG_NETFILTER_XT_MATCH_ESP=y
++CONFIG_NETFILTER_XT_MATCH_HASHLIMIT=y
++CONFIG_NETFILTER_XT_MATCH_HELPER=y
++CONFIG_NETFILTER_XT_MATCH_IPRANGE=y
++CONFIG_NETFILTER_XT_MATCH_LENGTH=y
++CONFIG_NETFILTER_XT_MATCH_LIMIT=y
++CONFIG_NETFILTER_XT_MATCH_MAC=y
++CONFIG_NETFILTER_XT_MATCH_MARK=y
++CONFIG_NETFILTER_XT_MATCH_MULTIPORT=y
++CONFIG_NETFILTER_XT_MATCH_OWNER=y
++CONFIG_NETFILTER_XT_MATCH_POLICY=y
++CONFIG_NETFILTER_XT_MATCH_PKTTYPE=y
++CONFIG_NETFILTER_XT_MATCH_QUOTA=y
++CONFIG_NETFILTER_XT_MATCH_QUOTA2=y
++CONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG=y
++CONFIG_NETFILTER_XT_MATCH_SOCKET=y
++CONFIG_NETFILTER_XT_MATCH_STATE=y
++CONFIG_NETFILTER_XT_MATCH_STATISTIC=y
++CONFIG_NETFILTER_XT_MATCH_STRING=y
++CONFIG_NETFILTER_XT_MATCH_TIME=y
++CONFIG_NETFILTER_XT_MATCH_U32=y
++CONFIG_NF_CONNTRACK_IPV4=y
++CONFIG_NF_SOCKET_IPV4=y
++CONFIG_IP_NF_IPTABLES=y
++CONFIG_IP_NF_MATCH_AH=y
++CONFIG_IP_NF_MATCH_ECN=y
++CONFIG_IP_NF_MATCH_RPFILTER=y
++CONFIG_IP_NF_MATCH_TTL=y
++CONFIG_IP_NF_FILTER=y
++CONFIG_IP_NF_TARGET_REJECT=y
++CONFIG_IP_NF_NAT=y
++CONFIG_IP_NF_TARGET_MASQUERADE=y
++CONFIG_IP_NF_TARGET_NETMAP=y
++CONFIG_IP_NF_TARGET_REDIRECT=y
++CONFIG_IP_NF_MANGLE=y
++CONFIG_IP_NF_RAW=y
++CONFIG_IP_NF_SECURITY=y
++CONFIG_IP_NF_ARPTABLES=y
++CONFIG_IP_NF_ARPFILTER=y
++CONFIG_IP_NF_ARP_MANGLE=y
++CONFIG_NF_CONNTRACK_IPV6=y
++CONFIG_NF_SOCKET_IPV6=y
++CONFIG_IP6_NF_IPTABLES=y
++CONFIG_IP6_NF_MATCH_RPFILTER=y
++CONFIG_IP6_NF_FILTER=y
++CONFIG_IP6_NF_TARGET_REJECT=y
++CONFIG_IP6_NF_MANGLE=y
++CONFIG_IP6_NF_RAW=y
++CONFIG_BRIDGE_NF_EBTABLES=y
++CONFIG_BRIDGE_EBT_BROUTE=y
++CONFIG_BRIDGE_EBT_T_FILTER=y
++CONFIG_BRIDGE_EBT_T_NAT=y
++CONFIG_BRIDGE_EBT_ARP=y
++CONFIG_BRIDGE_EBT_IP=y
++CONFIG_BRIDGE_EBT_IP6=y
++CONFIG_BRIDGE_EBT_ARPREPLY=y
++CONFIG_BRIDGE_EBT_DNAT=y
++CONFIG_BRIDGE_EBT_SNAT=y
++CONFIG_L2TP=y
++CONFIG_L2TP_V3=y
++CONFIG_L2TP_IP=y
++CONFIG_L2TP_ETH=y
++CONFIG_BRIDGE=y
++CONFIG_NET_SCHED=y
++CONFIG_NET_SCH_HTB=y
++CONFIG_NET_SCH_PRIO=y
++CONFIG_NET_SCH_MULTIQ=y
++CONFIG_NET_SCH_NETEM=y
++CONFIG_NET_SCH_INGRESS=y
++CONFIG_NET_CLS_FW=y
++CONFIG_NET_CLS_U32=y
++CONFIG_CLS_U32_MARK=y
++CONFIG_NET_CLS_FLOW=y
++CONFIG_NET_CLS_BPF=y
++CONFIG_NET_EMATCH=y
++CONFIG_NET_EMATCH_CMP=y
++CONFIG_NET_EMATCH_NBYTE=y
++CONFIG_NET_EMATCH_U32=y
++CONFIG_NET_EMATCH_META=y
++CONFIG_NET_EMATCH_TEXT=y
++CONFIG_NET_CLS_ACT=y
++CONFIG_NET_ACT_BPF=y
++CONFIG_NET_L3_MASTER_DEV=y
++CONFIG_QRTR=y
++CONFIG_QRTR_SMD=y
++CONFIG_QRTR_FIFO=y
++CONFIG_BPF_JIT=y
++CONFIG_BPF_STREAM_PARSER=y
++CONFIG_BT=y
++CONFIG_MSM_BT_POWER=y
++CONFIG_CFG80211=y
++CONFIG_RFKILL=y
++CONFIG_NFC_PN80T=y
++CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
++CONFIG_DMA_CMA=y
++CONFIG_ZRAM=y
++CONFIG_ZRAM_DEDUP=y
++CONFIG_BLK_DEV_LOOP=y
++CONFIG_BLK_DEV_RAM=y
++CONFIG_BLK_DEV_RAM_SIZE=8192
++CONFIG_QCOM_COINCELL=y
++CONFIG_SIM_DETECT=y
++CONFIG_LDO_VIBRATOR=y
++CONFIG_HDCP_QSEECOM=y
++CONFIG_QSEECOM=y
++CONFIG_UID_SYS_STATS=y
++CONFIG_QPNP_MISC=y
++CONFIG_NFC_PN547=y
++CONFIG_NFC_PN547_PMC_CLK_REQ=y
++CONFIG_NFC_PN553_DEVICES=y
++CONFIG_SCSI=y
++CONFIG_BLK_DEV_SD=y
++CONFIG_CHR_DEV_SG=y
++CONFIG_CHR_DEV_SCH=y
++CONFIG_SCSI_CONSTANTS=y
++CONFIG_SCSI_LOGGING=y
++CONFIG_SCSI_SCAN_ASYNC=y
++CONFIG_SCSI_UFSHCD=y
++CONFIG_SCSI_UFSHCD_PLATFORM=y
++CONFIG_SCSI_UFS_QCOM=y
++CONFIG_SCSI_UFS_QCOM_ICE=y
++CONFIG_MD=y
++CONFIG_BLK_DEV_MD=y
++CONFIG_MD_LINEAR=y
++CONFIG_BLK_DEV_DM=y
++CONFIG_DM_CRYPT=y
++CONFIG_DM_DEFAULT_KEY=y
++CONFIG_DM_SNAPSHOT=y
++CONFIG_DM_UEVENT=y
++CONFIG_DM_VERITY=y
++CONFIG_DM_VERITY_FEC=y
++CONFIG_DM_ANDROID_VERITY=y
++CONFIG_DM_BOW=y
++CONFIG_NETDEVICES=y
++CONFIG_DUMMY=y
++CONFIG_WIREGUARD=y
++CONFIG_MACVLAN=y
++CONFIG_MACVTAP=y
++CONFIG_IPVLAN=y
++CONFIG_IPVTAP=y
++CONFIG_TUN=y
++CONFIG_VETH=y
++CONFIG_NET_VRF=y
++# CONFIG_NET_VENDOR_3COM is not set
++# CONFIG_NET_VENDOR_ADAPTEC is not set
++# CONFIG_NET_VENDOR_AGERE is not set
++# CONFIG_NET_VENDOR_ALACRITECH is not set
++# CONFIG_NET_VENDOR_ALTEON is not set
++# CONFIG_NET_VENDOR_AMD is not set
++# CONFIG_NET_VENDOR_AQUANTIA is not set
++# CONFIG_NET_VENDOR_ARC is not set
++# CONFIG_NET_VENDOR_ATHEROS is not set
++# CONFIG_NET_CADENCE is not set
++# CONFIG_NET_VENDOR_BROADCOM is not set
++# CONFIG_NET_VENDOR_BROCADE is not set
++# CONFIG_NET_VENDOR_CAVIUM is not set
++# CONFIG_NET_VENDOR_CHELSIO is not set
++# CONFIG_NET_VENDOR_CISCO is not set
++# CONFIG_NET_VENDOR_DEC is not set
++# CONFIG_NET_VENDOR_DLINK is not set
++# CONFIG_NET_VENDOR_EMULEX is not set
++# CONFIG_NET_VENDOR_EZCHIP is not set
++# CONFIG_NET_VENDOR_EXAR is not set
++# CONFIG_NET_VENDOR_HISILICON is not set
++# CONFIG_NET_VENDOR_HP is not set
++# CONFIG_NET_VENDOR_HUAWEI is not set
++# CONFIG_NET_VENDOR_INTEL is not set
++# CONFIG_NET_VENDOR_MARVELL is not set
++# CONFIG_NET_VENDOR_MELLANOX is not set
++# CONFIG_NET_VENDOR_MICREL is not set
++# CONFIG_NET_VENDOR_MICROCHIP is not set
++# CONFIG_NET_VENDOR_MYRI is not set
++# CONFIG_NET_VENDOR_NATSEMI is not set
++# CONFIG_NET_VENDOR_NETRONOME is not set
++# CONFIG_NET_VENDOR_NVIDIA is not set
++# CONFIG_NET_VENDOR_OKI is not set
++# CONFIG_NET_PACKET_ENGINE is not set
++# CONFIG_NET_VENDOR_QLOGIC is not set
++CONFIG_RMNET=y
++# CONFIG_NET_VENDOR_REALTEK is not set
++# CONFIG_NET_VENDOR_RENESAS is not set
++# CONFIG_NET_VENDOR_RDC is not set
++# CONFIG_NET_VENDOR_ROCKER is not set
++# CONFIG_NET_VENDOR_SAMSUNG is not set
++# CONFIG_NET_VENDOR_SEEQ is not set
++# CONFIG_NET_VENDOR_SILAN is not set
++# CONFIG_NET_VENDOR_SIS is not set
++# CONFIG_NET_VENDOR_SOLARFLARE is not set
++# CONFIG_NET_VENDOR_SMSC is not set
++# CONFIG_NET_VENDOR_STMICRO is not set
++# CONFIG_NET_VENDOR_SUN is not set
++# CONFIG_NET_VENDOR_TEHUTI is not set
++# CONFIG_NET_VENDOR_TI is not set
++# CONFIG_NET_VENDOR_VIA is not set
++# CONFIG_NET_VENDOR_WIZNET is not set
++# CONFIG_NET_VENDOR_SYNOPSYS is not set
++CONFIG_PHYLIB=y
++CONFIG_PPP=y
++CONFIG_PPP_BSDCOMP=y
++CONFIG_PPP_DEFLATE=y
++CONFIG_PPP_FILTER=y
++CONFIG_PPP_MPPE=y
++CONFIG_PPP_MULTILINK=y
++CONFIG_PPPOE=y
++CONFIG_PPTP=y
++CONFIG_PPPOL2TP=y
++CONFIG_PPPOLAC=y
++CONFIG_PPPOPNS=y
++CONFIG_PPP_ASYNC=y
++CONFIG_PPP_SYNC_TTY=y
++CONFIG_USB_USBNET=y
++# CONFIG_USB_NET_AX8817X is not set
++# CONFIG_USB_NET_AX88179_178A is not set
++# CONFIG_USB_NET_NET1080 is not set
++# CONFIG_USB_BELKIN is not set
++# CONFIG_USB_NET_ZAURUS is not set
++# CONFIG_WLAN_VENDOR_ADMTEK is not set
++# CONFIG_WLAN_VENDOR_ATH is not set
++# CONFIG_WLAN_VENDOR_ATMEL is not set
++# CONFIG_WLAN_VENDOR_BROADCOM is not set
++# CONFIG_WLAN_VENDOR_CISCO is not set
++# CONFIG_WLAN_VENDOR_INTEL is not set
++# CONFIG_WLAN_VENDOR_INTERSIL is not set
++# CONFIG_WLAN_VENDOR_MARVELL is not set
++# CONFIG_WLAN_VENDOR_MEDIATEK is not set
++# CONFIG_WLAN_VENDOR_RALINK is not set
++# CONFIG_WLAN_VENDOR_REALTEK is not set
++# CONFIG_WLAN_VENDOR_RSI is not set
++# CONFIG_WLAN_VENDOR_ST is not set
++# CONFIG_WLAN_VENDOR_TI is not set
++# CONFIG_WLAN_VENDOR_ZYDAS is not set
++# CONFIG_WLAN_VENDOR_QUANTENNA is not set
++CONFIG_WCNSS_MEM_PRE_ALLOC=y
++CONFIG_CLD_LL_CORE=y
++CONFIG_CNSS_GENL=y
++CONFIG_INPUT_EVDEV=y
++CONFIG_INPUT_KEYRESET=y
++# CONFIG_KEYBOARD_ATKBD is not set
++CONFIG_KEYBOARD_GPIO=y
++# CONFIG_INPUT_MOUSE is not set
++CONFIG_INPUT_JOYSTICK=y
++CONFIG_JOYSTICK_XPAD=y
++CONFIG_JOYSTICK_XPAD_FF=y
++CONFIG_JOYSTICK_XPAD_LEDS=y
++CONFIG_INPUT_TOUCHSCREEN=y
++CONFIG_TOUCHSCREEN_SYNAPTICS_S3320_I2C_RMI=y
++CONFIG_FINGERPRINT_DETECT=y
++CONFIG_FINGERPRINT_FPC=y
++CONFIG_FINGERPRINT_GOODIX=y
++CONFIG_INPUT_MISC=y
++CONFIG_INPUT_QPNP_POWER_ON=y
++CONFIG_INPUT_QTI_HAPTICS=y
++CONFIG_INPUT_UINPUT=y
++CONFIG_INPUT_GPIO=y
++CONFIG_INPUT_BU520X1NVX=y
++CONFIG_TRI_STATE_KEY=y
++CONFIG_SERIO_LIBPS2=y
++# CONFIG_LEGACY_PTYS is not set
++# CONFIG_DEVMEM is not set
++CONFIG_SERIAL_MSM=y
++CONFIG_SERIAL_MSM_HS=y
++CONFIG_HW_RANDOM=y
++CONFIG_HW_RANDOM_MSM_LEGACY=y
++# CONFIG_HW_RANDOM_CAVIUM is not set
++# CONFIG_DEVPORT is not set
++CONFIG_DIAG_CHAR=y
++CONFIG_MSM_FASTCVPD=y
++CONFIG_MSM_ADSPRPC=y
++CONFIG_I2C_CHARDEV=y
++CONFIG_I2C_MSM_V2=y
++CONFIG_SPI=y
++CONFIG_SPI_QUP=y
++CONFIG_SPI_SPIDEV=y
++CONFIG_SPMI=y
++CONFIG_SPMI_MSM_PMIC_ARB_DEBUG=y
++CONFIG_SLIMBUS_MSM_NGD=y
++CONFIG_PTP_1588_CLOCK=y
++CONFIG_PINCTRL_MSM8998=y
++CONFIG_PINCTRL_QCOM_SPMI_PMIC=y
++CONFIG_GPIO_SYSFS=y
++CONFIG_POWER_RESET_QCOM=y
++CONFIG_POWER_RESET_SYSCON=y
++CONFIG_FG_BQ27541=y
++CONFIG_ONEPLUS_FASTCHG=y
++CONFIG_QPNP_FG_GEN3=y
++CONFIG_SMB1351_USB_CHARGER=y
++CONFIG_QPNP_SMB2=y
++CONFIG_SMB138X_CHARGER=y
++CONFIG_THERMAL=y
++CONFIG_THERMAL_WRITABLE_TRIPS=y
++CONFIG_THERMAL_GOV_USER_SPACE=y
++CONFIG_THERMAL_GOV_LOW_LIMITS=y
++CONFIG_CPU_THERMAL=y
++CONFIG_DEVFREQ_THERMAL=y
++CONFIG_QCOM_SPMI_TEMP_ALARM=y
++CONFIG_VIRTUAL_THERMAL=y
++CONFIG_THERMAL_TSENS=y
++CONFIG_LIMITS_MONITOR=y
++CONFIG_LIMITS_LITE_HW=y
++CONFIG_QTI_THERMAL_LIMITS_DCVS=y
++CONFIG_QTI_VIRTUAL_SENSOR=y
++CONFIG_QTI_QMI_COOLING_DEVICE=y
++CONFIG_REGULATOR_COOLING_DEVICE=y
++CONFIG_MSM_BCL_PERIPHERAL_CTL=y
++CONFIG_QTI_ADC_TM=y
++CONFIG_QTI_RPM_SMD_COOLING_DEVICE=y
++CONFIG_MFD_I2C_PMIC=y
++CONFIG_MFD_SPMI_PMIC=y
++CONFIG_REGULATOR=y
++CONFIG_REGULATOR_FIXED_VOLTAGE=y
++CONFIG_REGULATOR_PROXY_CONSUMER=y
++CONFIG_REGULATOR_FAN53555=y
++CONFIG_REGULATOR_QPNP_LABIBB=y
++CONFIG_REGULATOR_QPNP_LCDB=y
++CONFIG_REGULATOR_QPNP_OLEDB=y
++CONFIG_REGULATOR_QPNP=y
++CONFIG_REGULATOR_CPR=y
++CONFIG_REGULATOR_CPR2_GFX=y
++CONFIG_REGULATOR_CPR3_HMSS=y
++CONFIG_REGULATOR_CPR3_MMSS=y
++CONFIG_REGULATOR_CPR4_APSS=y
++CONFIG_REGULATOR_CPR4_MMSS_LDO=y
++CONFIG_REGULATOR_CPRH_KBSS=y
++CONFIG_REGULATOR_KRYO=y
++CONFIG_REGULATOR_MEM_ACC=y
++CONFIG_REGULATOR_MSM_GFX_LDO=y
++CONFIG_REGULATOR_RPM_SMD=y
++CONFIG_REGULATOR_STUB=y
++# CONFIG_RC_CORE is not set
++CONFIG_MEDIA_SUPPORT=y
++CONFIG_MEDIA_CAMERA_SUPPORT=y
++CONFIG_MEDIA_CONTROLLER=y
++CONFIG_VIDEO_V4L2_SUBDEV_API=y
++CONFIG_V4L_PLATFORM_DRIVERS=y
++CONFIG_SOC_CAMERA=y
++CONFIG_SOC_CAMERA_PLATFORM=y
++CONFIG_MSM_CAMERA=y
++CONFIG_MSMB_CAMERA=y
++CONFIG_MSM_CAMERA_SENSOR=y
++CONFIG_MSM_CPP=y
++CONFIG_MSM_CCI=y
++CONFIG_MSM_CSI20_HEADER=y
++CONFIG_MSM_CSI22_HEADER=y
++CONFIG_MSM_CSI30_HEADER=y
++CONFIG_MSM_CSI31_HEADER=y
++CONFIG_MSM_CSIPHY=y
++CONFIG_MSM_CSID=y
++CONFIG_MSM_EEPROM=y
++CONFIG_MSM_ISPIF=y
++CONFIG_MSM_ISPIF_V2=y
++CONFIG_MSM_V4L2_VIDEO_OVERLAY_DEVICE=y
++CONFIG_MSMB_JPEG=y
++CONFIG_MSM_FD=y
++CONFIG_MSM_JPEGDMA=y
++CONFIG_MSM_VIDC_3X_V4L2=y
++CONFIG_MSM_VIDC_3X_VMEM=y
++CONFIG_MSM_VIDC_3X_GOVERNORS=y
++CONFIG_MSM_SDE_ROTATOR=y
++CONFIG_FB=y
++CONFIG_FB_MODE_HELPERS=y
++CONFIG_FB_MSM=y
++CONFIG_FB_MSM_MDSS=y
++CONFIG_FB_MSM_MDSS_WRITEBACK=y
++CONFIG_FLICKER_FREE=y
++CONFIG_FB_MSM_MDSS_KCAL_CTRL=y
++CONFIG_BACKLIGHT_LCD_SUPPORT=y
++CONFIG_LCD_CLASS_DEVICE=y
++CONFIG_BACKLIGHT_CLASS_DEVICE=y
++CONFIG_BACKLIGHT_QCOM_WLED=y
++CONFIG_SOUND=y
++CONFIG_SND=y
++CONFIG_SND_DYNAMIC_MINORS=y
++# CONFIG_SND_PCI is not set
++# CONFIG_SND_SPI is not set
++CONFIG_SND_USB_AUDIO=y
++CONFIG_SND_SOC=y
++CONFIG_SND_SOC_TFA98XX=y
++CONFIG_HIDRAW=y
++CONFIG_UHID=y
++CONFIG_HID_SONY=y
++CONFIG_USB_HIDDEV=y
++# CONFIG_USB_PCI is not set
++CONFIG_USB_ANNOUNCE_NEW_DEVICES=y
++CONFIG_USB_MON=y
++CONFIG_USB_XHCI_HCD=y
++CONFIG_USB_EHCI_HCD=y
++CONFIG_USB_ACM=y
++CONFIG_USB_STORAGE=y
++CONFIG_USB_STORAGE_DATAFAB=y
++CONFIG_USB_STORAGE_FREECOM=y
++CONFIG_USB_STORAGE_ISD200=y
++CONFIG_USB_STORAGE_USBAT=y
++CONFIG_USB_STORAGE_SDDR09=y
++CONFIG_USB_STORAGE_SDDR55=y
++CONFIG_USB_STORAGE_JUMPSHOT=y
++CONFIG_USB_STORAGE_ALAUDA=y
++CONFIG_USB_STORAGE_KARMA=y
++CONFIG_USB_STORAGE_CYPRESS_ATACB=y
++CONFIG_USB_DWC3=y
++CONFIG_USB_DWC3_MSM=y
++CONFIG_USB_EHSET_TEST_FIXTURE=y
++CONFIG_USB_TYPEC_MUX_NXP5150A=y
++CONFIG_USB_OTG_WAKELOCK=y
++CONFIG_NOP_USB_XCEIV=y
++CONFIG_MSM_SNPS_FEMTO_PHY=y
++CONFIG_USB_MSM_OTG_DOWNSTREAM=y
++CONFIG_USB_MSM_SSPHY=y
++CONFIG_USB_QCOM_EMU_PHY=y
++CONFIG_USB_MSM_SSPHY_QMP=y
++CONFIG_MSM_QUSB_PHY=y
++CONFIG_USB_ULPI=y
++CONFIG_DUAL_ROLE_USB_INTF=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_GADGET_DEBUG_FILES=y
++CONFIG_USB_GADGET_VBUS_DRAW=900
++CONFIG_USB_GADGET_STORAGE_NUM_BUFFERS=4
++CONFIG_USB_CI13XXX_MSM=y
++CONFIG_USB_CONFIGFS=y
++CONFIG_USB_CONFIGFS_NCM=y
++CONFIG_USB_CONFIGFS_F_FS=y
++CONFIG_USB_CONFIGFS_F_MTP=y
++CONFIG_USB_CONFIGFS_F_PTP=y
++CONFIG_USB_CONFIGFS_F_ACC=y
++CONFIG_USB_CONFIGFS_F_AUDIO_SRC=y
++CONFIG_USB_CONFIGFS_UEVENT=y
++CONFIG_USB_CONFIGFS_F_MIDI=y
++CONFIG_USB_CONFIGFS_F_DIAG=y
++CONFIG_USB_CONFIGFS_F_GSI=y
++CONFIG_USB_PD_POLICY=y
++CONFIG_QPNP_USB_PDPHY=y
++CONFIG_MMC=y
++CONFIG_MMC_PERF_PROFILING=y
++CONFIG_MMC_BLOCK_MINORS=32
++CONFIG_MMC_BLOCK_DEFERRED_RESUME=y
++CONFIG_MMC_PARANOID_SD_INIT=y
++CONFIG_MMC_SDHCI=y
++CONFIG_MMC_SDHCI_PLTFM=y
++CONFIG_MMC_SDHCI_MSM=y
++CONFIG_MMC_SDHCI_MSM_ICE=y
++CONFIG_LEDS_GPIO=y
++CONFIG_LEDS_PCA9956B=y
++CONFIG_LEDS_QPNP=y
++CONFIG_LEDS_QPNP_FLASH_V2=y
++CONFIG_LEDS_QPNP_HAPTICS=y
++CONFIG_LEDS_QTI_TRI_LED=y
++CONFIG_LEDS_TRIGGER_BACKLIGHT=y
++CONFIG_LEDS_TRIGGER_DEFAULT_ON=y
++CONFIG_EDAC=y
++CONFIG_EDAC_CORTEX_ARM64=y
++CONFIG_RTC_CLASS=y
++CONFIG_RTC_DRV_QPNP=y
++CONFIG_DMADEVICES=y
++CONFIG_QCOM_SPS_DMA=y
++CONFIG_UIO=y
++CONFIG_UIO_MSM_SHAREDMEM=y
++CONFIG_STAGING=y
++CONFIG_ASHMEM=y
++CONFIG_ANDROID_LOW_MEMORY_KILLER=y
++CONFIG_ANDROID_LOW_MEMORY_KILLER_TNG=y
++CONFIG_ANDROID_LOW_MEMORY_KILLER_STATS=y
++CONFIG_ION=y
++CONFIG_ION_LEGACY=y
++CONFIG_QCA_CLD_WLAN=y
++CONFIG_MSM_EXT_DISPLAY=y
++CONFIG_QPNP_REVID=y
++CONFIG_SPS=y
++CONFIG_SPS_SUPPORT_NDP_BAM=y
++CONFIG_USB_BAM=y
++CONFIG_IPA=y
++CONFIG_RMNET_IPA=y
++CONFIG_GSI=y
++CONFIG_IPA3=y
++CONFIG_RMNET_IPA3=y
++CONFIG_ECM_IPA=y
++CONFIG_RNDIS_IPA=y
++# CONFIG_COMMON_CLK_XGENE is not set
++CONFIG_QCOM_MDSS_PLL=y
++CONFIG_QCOM_CLK_SMD_RPM=y
++CONFIG_RCGWR_CLOCKS=y
++CONFIG_MSM_MMCC_8998=y
++CONFIG_SPMI_PMIC_CLKDIV=y
++CONFIG_CLOCK_CPU_OSM_LEGACY=y
++CONFIG_MSM_GPUCC_8998=y
++CONFIG_HWSPINLOCK=y
++CONFIG_HWSPINLOCK_QCOM=y
++CONFIG_MSM_TIMER_LEAP=y
++CONFIG_MAILBOX=y
++CONFIG_QCOM_APCS_IPC=y
++CONFIG_IOMMU_IO_PGTABLE_FAST=y
++CONFIG_ARM_SMMU=y
++CONFIG_QCOM_LAZY_MAPPING=y
++CONFIG_IOMMU_DEBUG=y
++CONFIG_IOMMU_DEBUG_TRACKING=y
++CONFIG_IOMMU_TESTS=y
++CONFIG_REMOTEPROC=y
++CONFIG_RPMSG_CHAR=y
++CONFIG_RPMSG_QCOM_GLINK_RPM=y
++CONFIG_RPMSG_QCOM_GLINK_SMEM=y
++CONFIG_RPMSG_QCOM_GLINK_SPSS=y
++CONFIG_RPMSG_QCOM_SMD=y
++CONFIG_MSM_RPM_SMD=y
++CONFIG_QCOM_KRYO_L2_ACCESSORS=y
++CONFIG_QCOM_CPUSS_DUMP=y
++CONFIG_QCOM_RUN_QUEUE_STATS=y
++CONFIG_QCOM_QMI_HELPERS=y
++CONFIG_QCOM_QMI_RMNET=y
++CONFIG_QCOM_QMI_DFC=y
++CONFIG_QCOM_QMI_POWER_COLLAPSE=y
++CONFIG_QCOM_SMEM=y
++CONFIG_QCOM_SMD_RPM=y
++CONFIG_MSM_SPM=y
++CONFIG_MSM_L2_SPM=y
++CONFIG_QCOM_SCM=y
++CONFIG_QCOM_MEMORY_DUMP_V2=y
++CONFIG_MSM_DEBUG_LAR_UNLOCK=y
++CONFIG_QCOM_WATCHDOG_V2=y
++CONFIG_QCOM_FORCE_WDOG_BITE_ON_PANIC=y
++CONFIG_QCOM_WDOG_IPI_ENABLE=y
++CONFIG_QCOM_SMP2P=y
++CONFIG_QCOM_SMSM=y
++CONFIG_MSM_SERVICE_LOCATOR=y
++CONFIG_MSM_SERVICE_NOTIFIER=y
++CONFIG_MSM_SUBSYSTEM_RESTART=y
++CONFIG_MSM_PIL=y
++CONFIG_MSM_SYSMON_QMI_COMM=y
++CONFIG_MSM_PIL_SSR_GENERIC=y
++CONFIG_MSM_PIL_MSS_QDSP6V5=y
++CONFIG_MSM_BOOT_STATS=y
++CONFIG_QCOM_SECURE_BUFFER=y
++CONFIG_ICNSS=y
++CONFIG_ICNSS_DEBUG=y
++CONFIG_ICNSS_QMI=y
++CONFIG_QCOM_EUD=y
++CONFIG_QCOM_BUS_SCALING=y
++CONFIG_MSM_SPSS_UTILS=y
++CONFIG_MSM_SPCOM=y
++CONFIG_QSEE_IPC_IRQ_BRIDGE=y
++CONFIG_QCOM_GLINK=y
++CONFIG_QCOM_GLINK_PKT=y
++CONFIG_MSM_APM=y
++CONFIG_MSM_CDSP_LOADER=y
++CONFIG_QCOM_SMCINVOKE=y
++CONFIG_MSM_EVENT_TIMER=y
++CONFIG_MSM_PM=y
++CONFIG_MEM_SHARE_QMI_SERVICE=y
++# CONFIG_QCOM_QHEE_ENABLE_MEM_PROTECTION is not set
++CONFIG_QCOM_SMP2P_SLEEPSTATE=y
++CONFIG_QCOM_BIMC_BWMON=y
++CONFIG_ARM_MEMLAT_MON=y
++CONFIG_QCOMCCI_HWMON=y
++CONFIG_QCOM_M4M_HWMON=y
++CONFIG_DEVFREQ_GOV_QCOM_BW_HWMON=y
++CONFIG_DEVFREQ_GOV_QCOM_CACHE_HWMON=y
++CONFIG_DEVFREQ_SIMPLE_DEV=y
++CONFIG_QCOM_DEVFREQ_DEVBW=y
++CONFIG_SPDM_SCM=y
++CONFIG_DEVFREQ_SPDM=y
++CONFIG_EXTCON_GPIO=y
++CONFIG_EXTCON_USB_GPIO=y
++CONFIG_IIO=y
++CONFIG_QCOM_SPMI_IADC=y
++CONFIG_QCOM_SPMI_VADC=y
++CONFIG_QCOM_SPMI_ADC5=y
++CONFIG_QCOM_RRADC=y
++CONFIG_PWM=y
++CONFIG_PWM_QPNP=y
++CONFIG_PWM_QTI_LPG=y
++CONFIG_QCOM_KGSL=y
++CONFIG_ARM_GIC_V3_ACL=y
++CONFIG_QTI_MPM=y
++CONFIG_PHY_QCOM_UFS=y
++CONFIG_ANDROID=y
++CONFIG_ANDROID_BINDER_IPC=y
++CONFIG_ANDROID_BINDERFS=y
++CONFIG_STM=y
++CONFIG_SENSORS_SSC=y
++CONFIG_EXT4_FS=y
++CONFIG_EXT4_FS_POSIX_ACL=y
++CONFIG_EXT4_FS_SECURITY=y
++CONFIG_EXT4_ENCRYPTION=y
++CONFIG_EXT4_FS_ENCRYPTION=y
++CONFIG_EXT4_FS_ICE_ENCRYPTION=y
++CONFIG_F2FS_FS=y
++CONFIG_F2FS_FS_SECURITY=y
++CONFIG_F2FS_FS_ENCRYPTION=y
++CONFIG_FS_VERITY=y
++CONFIG_FS_VERITY_BUILTIN_SIGNATURES=y
++CONFIG_QUOTA=y
++CONFIG_QUOTA_NETLINK_INTERFACE=y
++# CONFIG_PRINT_QUOTA_WARNING is not set
++CONFIG_QFMT_V2=y
++CONFIG_FUSE_FS=y
++CONFIG_OVERLAY_FS=y
++CONFIG_INCREMENTAL_FS=y
++CONFIG_MSDOS_FS=y
++CONFIG_VFAT_FS=y
++CONFIG_EXFAT_FS=y
++CONFIG_TMPFS=y
++CONFIG_TMPFS_POSIX_ACL=y
++CONFIG_ECRYPT_FS=y
++CONFIG_ECRYPT_FS_MESSAGING=y
++CONFIG_SDCARD_FS=y
++CONFIG_PSTORE=y
++CONFIG_PSTORE_CONSOLE=y
++CONFIG_PSTORE_PMSG=y
++CONFIG_PSTORE_RAM=y
++CONFIG_EROFS_FS=y
++CONFIG_EROFS_FS_PCPU_KTHREAD=y
++CONFIG_NLS_ASCII=y
++CONFIG_PRINTK_TIME=y
++CONFIG_MAGIC_SYSRQ=y
++CONFIG_DEBUG_KERNEL=y
++CONFIG_PANIC_ON_RECURSIVE_FAULT=y
++CONFIG_PANIC_TIMEOUT=5
++CONFIG_BUG_ON_DATA_CORRUPTION=y
++CONFIG_PANIC_ON_DATA_CORRUPTION=y
++CONFIG_DEBUG_ALIGN_RODATA=y
++CONFIG_ENCRYPTED_KEYS=y
++CONFIG_PFK=y
++CONFIG_PFK_WRAPPED_KEY_SUPPORTED=y
++CONFIG_SECURITY_PERF_EVENTS_RESTRICT=y
++CONFIG_SECURITY=y
++CONFIG_SECURITY_NETWORK=y
++CONFIG_HARDENED_USERCOPY=y
++CONFIG_FORTIFY_SOURCE=y
++CONFIG_STATIC_USERMODEHELPER=y
++CONFIG_SECURITY_SELINUX=y
++CONFIG_INIT_STACK_ALL_ZERO=y
++CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
++CONFIG_INIT_ON_FREE_DEFAULT_ON=y
++CONFIG_CRYPTO_GCM=y
++CONFIG_CRYPTO_XCBC=y
++CONFIG_CRYPTO_MD4=y
++CONFIG_CRYPTO_TWOFISH=y
++CONFIG_CRYPTO_LZ4=y
++CONFIG_CRYPTO_DEV_QCOM_MSM_QCE=y
++CONFIG_CRYPTO_DEV_QCRYPTO=y
++CONFIG_CRYPTO_DEV_QCEDEV=y
++CONFIG_CRYPTO_DEV_OTA_CRYPTO=y
++# CONFIG_CRYPTO_DEV_VIRTIO is not set
++CONFIG_CRYPTO_DEV_QCOM_ICE=y
++CONFIG_SYSTEM_TRUSTED_KEYS="verity.x509.pem"
++CONFIG_ARM64_CRYPTO=y
++CONFIG_CRYPTO_SHA1_ARM64_CE=y
++CONFIG_CRYPTO_SHA2_ARM64_CE=y
++CONFIG_CRYPTO_SHA512_ARM64_CE=y
++CONFIG_CRYPTO_SHA3_ARM64=y
++CONFIG_CRYPTO_GHASH_ARM64_CE=y
++CONFIG_CRYPTO_CRC32_ARM64_CE=y
++CONFIG_CRYPTO_AES_ARM64_CE_CCM=y
++CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
++CONFIG_CRYPTO_CHACHA20_NEON=y
++CONFIG_CRYPTO_AES_ARM64_BS=y
++CONFIG_XZ_DEC=y
++CONFIG_PINCTRL_LPI=y
++CONFIG_PINCTRL_WCD=y
++CONFIG_AUDIO_EXT_CLK=y
++CONFIG_SND_SOC_WCD9XXX_V2=y
++CONFIG_SND_SOC_WCD_MBHC=y
++CONFIG_SND_SOC_WSA881X=y
++CONFIG_SND_SOC_WCD_DSP_MGR=y
++CONFIG_SND_SOC_WCD_SPI=y
++CONFIG_SND_SOC_WCD_CPE=y
++CONFIG_SND_SOC_WCD9335=y
++CONFIG_SND_SOC_WCD934X=y
++CONFIG_SND_SOC_WCD934X_MBHC=y
++CONFIG_SND_SOC_WCD934X_DSD=y
++CONFIG_MSM_QDSP6V2_CODECS=y
++CONFIG_MSM_ULTRASOUND=y
++CONFIG_MSM_QDSP6_APRV2_RPMSG=y
++CONFIG_MSM_QDSP6_APRV2_GLINK=y
++CONFIG_MSM_ADSP_LOADER=y
++CONFIG_MSM_QDSP6_SSR=y
++CONFIG_MSM_QDSP6_PDR=y
++CONFIG_MSM_QDSP6_NOTIFIER=y
++CONFIG_SND_SOC_MSM_HOSTLESS_PCM=y
++CONFIG_SND_SOC_MSM_QDSP6V2_INTF=y
++CONFIG_SND_SOC_SDM670=y
++CONFIG_SOUNDWIRE=y
++CONFIG_SOUNDWIRE_WCD_CTRL=y
++CONFIG_SND_SOC_QDSP6V2=y
++CONFIG_WCD9XXX_CODEC_CORE=y
++CONFIG_MSM_CDC_PINCTRL=y
++CONFIG_SND_SOC_WCD_MBHC_ADC=y
++CONFIG_SND_SOC_WCD_MBHC_LEGACY=y
++CONFIG_QTI_PP=y
++CONFIG_SND_SOC_CPE=y
++CONFIG_SND_HWDEP_ROUTING=y
++CONFIG_DTS_EAGLE=y
++CONFIG_DOLBY_DS2=y
++CONFIG_DOLBY_LICENSE=y
++CONFIG_DTS_SRS_TM=y
++CONFIG_SND_SOC_INT_CODEC=y
++CONFIG_SND_SOC_MSM_STUB=y
++CONFIG_WCD_DSP_GLINK=y
++CONFIG_MSM_AVTIMER=y
++CONFIG_MSM_AVTIMER_LEGACY=y
++CONFIG_SND_SOC_SDM660_CDC=y
++CONFIG_SND_SOC_ANALOG_CDC=y
++CONFIG_SND_SOC_DIGITAL_CDC=y
++CONFIG_SND_SOC_MSM_SDW=y
++CONFIG_SND_SOC_MSM_HDMI_CODEC_RX=y
++CONFIG_SND_SOC_MSM8998=y
++
++# === NetHunter fragment (F2) ===
++CONFIG_MAC80211=y
++CONFIG_MAC80211_MESH=y
++CONFIG_CFG80211_DEBUGFS=y
++CONFIG_CFG80211_WEXT=y
++CONFIG_CFG80211_WEXT_EXPORT=y
++CONFIG_RTL8187=y
++CONFIG_RTLWIFI=y
++CONFIG_RTL8XXXU=y
++CONFIG_USB_CONFIGFS_F_HID=y
++CONFIG_USB_CONFIGFS_MASS_STORAGE=y
++CONFIG_USB_CONFIGFS_ACM=y
++CONFIG_USB_CONFIGFS_F_FS=y
++CONFIG_USB_CONFIGFS_RNDIS=y
++CONFIG_NETFILTER_XT_TARGET_CHECKSUM=y
++CONFIG_WLAN_VENDOR_REALTEK=y
++CONFIG_DEBUG_FS=y
++CONFIG_INITRAMFS_IGNORE_SKIP_FLAG=y
++# --- USB WiFi adapters (NetHunter batch) ---
++CONFIG_WLAN_VENDOR_ATH=y
++CONFIG_WLAN_VENDOR_RALINK=y
++CONFIG_WLAN_VENDOR_MEDIATEK=y
++CONFIG_WLAN_VENDOR_ZYDAS=y
++CONFIG_ATH_COMMON=y
++CONFIG_ATH9K=y
++CONFIG_ATH9K_HTC=y
++CONFIG_ATH9K_HTC_DEBUGFS=y
++CONFIG_RT2X00=y
++CONFIG_RT2800USB=y
++CONFIG_RT2800USB_RT33XX=y
++CONFIG_RT2800USB_RT35XX=y
++CONFIG_RT2800USB_RT3573=y
++CONFIG_RT2800USB_RT53XX=y
++CONFIG_RT2800USB_RT55XX=y
++CONFIG_RT2800USB_UNKNOWN=y
++CONFIG_MT7601U=y
++CONFIG_ZD1211RW=y
++CONFIG_RTL8XXXU_UNTESTED=y
++CONFIG_RTL8192CU=y
++# --- fin USB WiFi adapters ---
++# === fin NetHunter fragment ===

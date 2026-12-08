@@ -189,7 +189,12 @@ def parse_args() -> argparse.Namespace:
         dest="conan_upload",
         help="upload Conan packages to remote"
     )
-    return parser_parent.parse_args(args)
+    parsed = parser_parent.parse_args(args)
+    # argparse stores the sub-command name as a plain string, while the
+    # dispatch below matches on EnumCommand members; normalise it here.
+    if parsed.command is not None:
+        parsed.command = EnumCommand(parsed.command)
+    return parsed
 
 
 def main() -> None:
@@ -236,14 +241,15 @@ def main() -> None:
                     base = args.base
                 )
             )
-            assets_collector = AssetsCollector(
-                codename = args.codename,
-                base = args.base,
-                chroot = args.chroot,
-                clean_assets = args.clean_assets,
-                rom_only = args.rom_only,
-                ksu = args.ksu,
-            )
+            if args.command != EnumCommand.KERNEL:  # the kernel sub-parser has no assets options
+                assets_collector = AssetsCollector(
+                    codename = args.codename,
+                    base = args.base,
+                    chroot = getattr(args, "chroot", "full"),  # only the assets sub-parser defines it
+                    clean_assets = args.clean_assets,
+                    rom_only = args.rom_only,
+                    ksu = args.ksu,
+                )
 
             match args.command:
                 case EnumCommand.KERNEL:
